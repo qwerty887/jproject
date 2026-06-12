@@ -9,3 +9,6 @@ public class Application {
         SpringApplication.run(Application.class, args);
     }
 }
+
+
+// batch: https://dev.to/amrutprabhu/spring-boot-jpa-bulk-insert-performance-by-100-times-fn4

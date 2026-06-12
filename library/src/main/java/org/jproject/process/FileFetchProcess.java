@@ -3,6 +3,7 @@ package org.jproject.process;
 import jakarta.persistence.EntityManagerFactory;
 import org.jproject.dao.Dao;
 import org.jproject.domain.EProcessType;
+import org.jproject.domain.TFile;
 import org.jproject.domain.TProcess;
 import org.jproject.dto.parameters.DtoFetchFileParameters;
 import org.jproject.dto.parameters.DtoScanFileParameters;
@@ -18,6 +19,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.stream.Collectors;
 
 public class FileFetchProcess extends BaseProcessActionService implements Runnable {
 
@@ -42,9 +45,66 @@ public class FileFetchProcess extends BaseProcessActionService implements Runnab
 
     private int createScanProcess(Dao dao, TProcess process, DtoFetchFileParameters param) {
         try {
+            // Смотрим на то, что есть в БД
+            // TODO добавить исключения (exclude)
+            final Map<Path, TFile> mapDB = dao.getFile(param.getPath())
+                    .stream().collect(Collectors.toMap(TFile::getPath, c -> c));
+
+            // Смотрим на то, что есть в директории
+            final Map<Path, DtoScanFileParameters> mapFS = Files
+                    .walk(param.getPath())
+                    .filter(Files::isRegularFile)
+                    .filter(path -> !path.toAbsolutePath().equals(param.getExcludePath()))
+                    .map(Path::toAbsolutePath)
+                    .collect(Collectors.toMap(c -> c, DtoScanFileParameters::of));
+
+            Integer allSize = 0;
+
+            {
+                Integer tempSize = 0;
+                final List<DtoScanFileParameters> tempList = new ArrayList<>();
+                for (Map.Entry<Path, DtoScanFileParameters> entry : mapFS.entrySet()) {
+                    if (mapDB.get(entry.getKey()) == null) {
+                        logger.debug("Add file {}", entry.getKey());
+                        tempSize++;
+                        allSize++;
+                        if (tempSize >= packSize) {
+                            tempSize = 0;
+                            add(dao, process, new FileScanningProcessParameters(tempList));
+                            tempList.clear();
+                        }
+                    }
+                }
+                add(dao, process, new FileScanningProcessParameters(tempList));
+            }
+
+            {
+                Integer tempSize = 0;
+                final List<DtoScanFileParameters> tempList = new ArrayList<>();
+                for (Map.Entry<Path, TFile> entry : mapDB.entrySet()) {
+                    if (mapFS.get(entry.getKey()) == null) {
+                        logger.debug("Delete file {}", entry.getKey());
+                        tempSize++;
+                        allSize++;
+                        if (tempSize >= packSize) {
+                            tempSize = 0;
+                            // -- заявка на удаление add(dao, process, new FileScanningProcessParameters(tempList));
+                            tempList.clear();
+                        }
+                    }
+                }
+                // -- заявка на удаление add(dao, process, new FileScanningProcessParameters(tempList));
+            }
+
+
+
+
+
+
             // TODO правила группировки:
             // TODO файлы с одинаковым размеров в одну пачку, чтобы снизить количество возникающих ошибок unique constraint
             // TODO постараться сформировать пачки с одинаковым суммарным размером файлов
+            // TODO найти файлы, которые более не существуют в указанной директории
             final List<DtoScanFileParameters> params = Files
                     .walk(param.getPath())
                     .filter(Files::isRegularFile)
@@ -53,6 +113,7 @@ public class FileFetchProcess extends BaseProcessActionService implements Runnab
                     .map(DtoScanFileParameters::of)
                     .toList();
 
+            // TODO удалить файлы которые не нашли в директории в отдельном типе заявок
             Integer tempSize = 0;
             final List<DtoScanFileParameters> tempList = new ArrayList<>();
             for (DtoScanFileParameters dtoScanFileParameter : params) {

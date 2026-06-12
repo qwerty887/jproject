@@ -118,6 +118,16 @@ public class Dao extends DaoBase {
         return getFiles(getFileSpec(path)).stream().findAny();
     }
 
+    /**
+     * Вернёт все файлы в директории
+     * @param path - адрес файла или директории
+     * @return
+     */
+    public List<TFile> getFiles(Path path) {
+        return getFiles((root, query, cb) ->
+                cb.like(root.get(TFile_.path).as(String.class), path.toAbsolutePath() + "%"));
+    }
+
     private Specification<TFile> getFileSpec(Path path) {
         return (root, query, cb) -> cb.equal(root.get(TFile_.path), path);
     }
