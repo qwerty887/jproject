@@ -11,6 +11,7 @@ import org.jproject.parameters.process.FileFetchingProcessParameters;
 import org.jproject.parameters.process.FileScanningProcessParameters;
 import org.jproject.exception.AppException;
 import org.jproject.process.base.BaseProcessActionService;
+import org.jproject.utils.WrapUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -18,8 +19,10 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
 import java.util.stream.Collectors;
 
 public class FileFetchProcess extends BaseProcessActionService implements Runnable {
@@ -43,6 +46,22 @@ public class FileFetchProcess extends BaseProcessActionService implements Runnab
         return count;
     }
 
+    private long getSize(Path path) {
+        if (path.toFile().isFile()) {
+            try {
+                return Files.size(path);
+            } catch (IOException e) {
+                throw new RuntimeException(e);
+            }
+        }
+
+        return 0;
+    }
+
+    private long getSize(DtoScanFileParameters dtoScanFileParameters) {
+        return getSize(dtoScanFileParameters.getPath());
+    }
+
     private int createScanProcess(Dao dao, TProcess process, DtoFetchFileParameters param) {
         try {
             // Смотрим на то, что есть в БД
@@ -58,23 +77,25 @@ public class FileFetchProcess extends BaseProcessActionService implements Runnab
                     .map(Path::toAbsolutePath)
                     .collect(Collectors.toMap(c -> c, DtoScanFileParameters::of));
 
-            Integer allSize = 0;
-
             {
-                Integer tempSize = 0;
                 final List<DtoScanFileParameters> tempList = new ArrayList<>();
+
+                // Сделать выборку , группировку и сортировку в отдоном цикиле
                 for (Map.Entry<Path, DtoScanFileParameters> entry : mapFS.entrySet()) {
                     if (mapDB.get(entry.getKey()) == null) {
                         logger.debug("Add file {}", entry.getKey());
-                        tempSize++;
-                        allSize++;
-                        if (tempSize >= packSize) {
-                            tempSize = 0;
-                            add(dao, process, new FileScanningProcessParameters(tempList));
-                            tempList.clear();
-                        }
+                        tempList.add(entry.getValue());
                     }
                 }
+
+                // группировка по размеру файлов
+                final Map<Long, List<DtoScanFileParameters>> tempMap = tempList.stream()
+                        .collect(Collectors.groupingBy(this::getSize));
+
+                // сортировка по размеру файлов
+                final Map<Long, List<DtoScanFileParameters>> sortedTempMap = new TreeMap<>(tempMap);
+
+
                 add(dao, process, new FileScanningProcessParameters(tempList));
             }
 
